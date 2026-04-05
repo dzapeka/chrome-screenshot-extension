@@ -81,9 +81,10 @@ async function captureFullPage() {
   for (let i = 0; i < offsets.length; i++) {
     const scrollY = offsets[i];
 
-    // Scroll to the target position and wait for the browser to settle.
-    window.scrollTo(0, scrollY);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Scroll to the target position and wait for the browser to render.
+    window.scrollTo({ top: scrollY, behavior: 'instant' });
+    // Wait for scroll to settle and page to render (lazy images, etc.)
+    await new Promise((resolve) => setTimeout(resolve, 200));
 
     // Notify background that the viewport is ready for capture.
     // Wait for NEXT acknowledgement before proceeding to the next position.

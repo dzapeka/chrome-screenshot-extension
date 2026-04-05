@@ -173,32 +173,33 @@ async function saveToClipboard(result) {
  * @returns {Promise<void>}
  */
 async function saveToFolder(result) {
-  // Read configured download folder from storage
   const stored = await new Promise((resolve) => {
     chrome.storage.sync.get({ downloadFolder: null }, resolve);
   });
 
-  /** @type {string | undefined} */
-  const conflictAction = 'uniquify';
-  const downloadOptions = {
-    url: result.dataUrl,
-    filename: stored.downloadFolder
-      ? `${stored.downloadFolder}/${result.filename}`
-      : result.filename,
-    conflictAction,
-    saveAs: false,
-  };
+  // Convert data URL to blob URL — chrome.downloads handles blob URLs more reliably
+  const response = await fetch(result.dataUrl);
+  const blob = await response.blob();
+  const blobUrl = URL.createObjectURL(blob);
+
+  const filename = stored.downloadFolder
+    ? `${stored.downloadFolder}/${result.filename}`
+    : result.filename;
 
   await new Promise((resolve, reject) => {
-    chrome.downloads.download(downloadOptions, (downloadId) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-      } else if (downloadId === undefined) {
-        reject(new Error('Download failed: no download ID returned'));
-      } else {
-        resolve(downloadId);
-      }
-    });
+    chrome.downloads.download(
+      { url: blobUrl, filename, conflictAction: 'uniquify', saveAs: false },
+      (downloadId) => {
+        URL.revokeObjectURL(blobUrl);
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+        } else if (downloadId === undefined) {
+          reject(new Error('Download failed: no download ID returned'));
+        } else {
+          resolve(downloadId);
+        }
+      },
+    );
   });
 }
 
@@ -418,10 +419,8 @@ function handleStitch(message, _sender, sendResponse) {
  * @returns {Promise<{ dataUrl: string; filename: string; width: number; height: number }>}
  */
 async function stitchChunks(chunks, pageHeight, viewportHeight, fixedRects) {
-  // Sort chunks by index to ensure correct order
   const sorted = [...chunks].sort((a, b) => a.index - b.index);
 
-  // Load all bitmaps
   const bitmaps = await Promise.all(
     sorted.map(async (chunk) => {
       const response = await fetch(chunk.dataUrl);
@@ -439,26 +438,23 @@ async function stitchChunks(chunks, pageHeight, viewportHeight, fixedRects) {
   for (let i = 0; i < sorted.length; i++) {
     const bitmap = bitmaps[i];
     const scrollY = offsets[i];
+    // How many NEW rows this chunk contributes (avoids overlap with previous chunk)
     const nextScrollY = i < offsets.length - 1 ? offsets[i + 1] : pageHeight;
-    const chunkHeight = nextScrollY - scrollY;
+    const newRows = nextScrollY - scrollY; // rows that only this chunk covers
 
-    // Draw the non-fixed portion of this chunk
-    ctx.drawImage(bitmap, 0, 0, width, chunkHeight, 0, scrollY, width, chunkHeight);
+    // Draw only the new (non-overlapping) rows from this chunk's top
+    ctx.drawImage(bitmap, 0, 0, width, newRows, 0, scrollY, width, newRows);
 
-    // For the first chunk, paint fixed elements; for subsequent chunks, mask them out
     if (i === 0) {
-      // Paint fixed elements from the first chunk at their viewport positions
+      // Paint fixed elements once from the first chunk at their viewport position
       for (const rect of fixedRects) {
-        ctx.drawImage(
-          bitmap,
-          rect.left, rect.top, rect.width, rect.height,
-          rect.left, rect.top, rect.width, rect.height
-        );
-      }
-    } else {
-      // Mask fixed element regions in subsequent chunks (clear them)
-      for (const rect of fixedRects) {
-        ctx.clearRect(rect.left, scrollY + rect.top, rect.width, rect.height);
+        if (rect.width > 0 && rect.height > 0) {
+          ctx.drawImage(
+            bitmap,
+            rect.left, rect.top, rect.width, rect.height,
+            rect.left, rect.top, rect.width, rect.height,
+          );
+        }
       }
     }
 
