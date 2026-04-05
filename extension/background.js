@@ -168,7 +168,8 @@ async function saveToClipboard(result) {
 
 /**
  * Saves the screenshot to a folder via chrome.downloads.
- * Falls back to the browser default downloads folder if no folder is configured.
+ * Delegates blob URL creation to the offscreen document (service workers
+ * do not have access to URL.createObjectURL).
  * @param {{ dataUrl: string; filename: string }} result
  * @returns {Promise<void>}
  */
@@ -177,20 +178,25 @@ async function saveToFolder(result) {
     chrome.storage.sync.get({ downloadFolder: null }, resolve);
   });
 
-  // Convert data URL to blob URL — chrome.downloads handles blob URLs more reliably
-  const response = await fetch(result.dataUrl);
-  const blob = await response.blob();
-  const blobUrl = URL.createObjectURL(blob);
-
   const filename = stored.downloadFolder
     ? `${stored.downloadFolder}/${result.filename}`
     : result.filename;
 
+  // Ask offscreen document to create a blob URL, then download it
+  await ensureOffscreenDocument();
+  const response = await chrome.runtime.sendMessage({
+    type: 'CREATE_BLOB_URL',
+    dataUrl: result.dataUrl,
+  });
+
+  if (!response?.success) {
+    throw new Error(response?.reason ?? 'Failed to create blob URL');
+  }
+
   await new Promise((resolve, reject) => {
     chrome.downloads.download(
-      { url: blobUrl, filename, conflictAction: 'uniquify', saveAs: false },
+      { url: response.blobUrl, filename, conflictAction: 'uniquify', saveAs: false },
       (downloadId) => {
-        URL.revokeObjectURL(blobUrl);
         if (chrome.runtime.lastError) {
           reject(new Error(chrome.runtime.lastError.message));
         } else if (downloadId === undefined) {
