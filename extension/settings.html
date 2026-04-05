@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Screenshot Settings</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 480px;
+      margin: 40px auto;
+      padding: 0 20px;
+      color: #1a1a1a;
+    }
+
+    h1 { font-size: 20px; font-weight: 600; margin-bottom: 24px; }
+
+    .field { margin-bottom: 20px; }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 6px;
+      color: #374151;
+    }
+
+    .folder-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #folder-path {
+      flex: 1;
+      padding: 7px 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 13px;
+      color: #6b7280;
+      background: #f9fafb;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    button {
+      padding: 7px 14px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+      background: #fff;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button:hover { background: #f3f4f6; border-color: #9ca3af; }
+
+    #choose-btn {
+      background: #2563eb;
+      color: #fff;
+      border-color: #2563eb;
+      font-weight: 500;
+    }
+
+    #choose-btn:hover { background: #1d4ed8; border-color: #1d4ed8; }
+
+    #status {
+      margin-top: 8px;
+      font-size: 12px;
+      min-height: 16px;
+    }
+
+    #status.success { color: #16a34a; }
+    #status.error   { color: #dc2626; }
+
+    .hint {
+      font-size: 12px;
+      color: #9ca3af;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Settings</h1>
+
+  <div class="field">
+    <label for="folder-path">Download folder</label>
+    <div class="folder-row">
+      <div id="folder-path" title="">Browser default</div>
+      <button id="choose-btn">Choose folder</button>
+      <button id="clear-btn">Clear</button>
+    </div>
+    <p class="hint">If no folder is set, screenshots are saved to the browser's default downloads folder.</p>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>
