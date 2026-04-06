@@ -218,6 +218,11 @@ function handleCaptureFullPage(message, _sender, sendResponse) {
         mobile: false,
       });
 
+      // Wait for the browser to re-render at the new dimensions before capturing.
+      // Without this delay, captureScreenshot may still see the old viewport size
+      // and produce a repeated/tiled image instead of the full page.
+      await new Promise((r) => setTimeout(r, 300));
+
       chrome.runtime.sendMessage({ status: 'PROGRESS', percent: 50 }).catch(() => {});
 
       const result = /** @type {{ data: string }} */ (
