@@ -1,5 +1,5 @@
 // Offscreen document — creates blob URLs for chrome.downloads.
-// Clipboard writes are now handled directly in the active tab via scripting.executeScript.
+// Service workers cannot use URL.createObjectURL, so this runs here.
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === 'CREATE_BLOB_URL') {

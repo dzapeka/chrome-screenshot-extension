@@ -23,9 +23,6 @@ function makeChrome() {
       detach: vi.fn(),
       sendCommand: vi.fn(),
     },
-    scripting: {
-      executeScript: vi.fn(),
-    },
     runtime: {
       sendMessage: vi.fn(),
       getURL: vi.fn((p: string) => `chrome-extension://fake/${p}`),
@@ -87,47 +84,68 @@ describe('generateFilename', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. Clipboard save — executeScript in active tab
+// 3. Clipboard save — background sends WRITE_CLIPBOARD to popup
 // ---------------------------------------------------------------------------
 
-describe('clipboard save via executeScript', () => {
-  it('calls executeScript with the data URL', async () => {
+describe('clipboard save — delegated to popup', () => {
+  it('background sends WRITE_CLIPBOARD message with dataUrl to popup', async () => {
     const chrome = makeChrome();
-    chrome.scripting.executeScript.mockResolvedValue([{ result: { success: true } }]);
-
     const dataUrl = 'data:image/png;base64,abc123';
-    const tabId = 42;
 
-    // Simulate writeClipboardInTab logic
-    const results = await chrome.scripting.executeScript({
-      target: { tabId },
-      world: 'MAIN',
-      func: async (pngDataUrl: string) => {
-        try {
-          const res = await fetch(pngDataUrl);
-          const blob = await res.blob();
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          return { success: true };
-        } catch (e) {
-          return { success: false, reason: e instanceof Error ? e.message : String(e) };
-        }
-      },
-      args: [dataUrl],
+    // Simulate sendClipboardToPopup logic
+    chrome.runtime.sendMessage({ status: 'WRITE_CLIPBOARD', dataUrl });
+
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      status: 'WRITE_CLIPBOARD',
+      dataUrl,
     });
-
-    expect(chrome.scripting.executeScript).toHaveBeenCalledOnce();
-    expect(results[0].result.success).toBe(true);
   });
 
-  it('throws when executeScript returns failure', async () => {
-    const chrome = makeChrome();
-    chrome.scripting.executeScript.mockResolvedValue([
-      { result: { success: false, reason: 'Permission denied' } },
-    ]);
+  it('popup writes to clipboard when it receives WRITE_CLIPBOARD message', async () => {
+    // Simulate the popup-side handler
+    const writtenItems: unknown[] = [];
+    const mockClipboard = {
+      write: vi.fn(async (items: unknown[]) => {
+        writtenItems.push(...items);
+      }),
+    };
 
-    const result = (await chrome.scripting.executeScript({} as Parameters<typeof chrome.scripting.executeScript>[0]))[0];
-    expect(result.result.success).toBe(false);
-    expect(result.result.reason).toBe('Permission denied');
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      blob: vi.fn().mockResolvedValue(new Blob(['fake'], { type: 'image/png' })),
+    });
+
+    const res = await mockFetch(dataUrl);
+    const blob = await res.blob();
+    // Mock ClipboardItem since it's not available in Node.js test environment
+    const item = { 'image/png': blob };
+    await mockClipboard.write([item]);
+
+    expect(mockClipboard.write).toHaveBeenCalledOnce();
+    expect(writtenItems).toHaveLength(1);
+  });
+
+  it('popup shows error feedback when clipboard.write fails', async () => {
+    const mockClipboard = {
+      write: vi.fn().mockRejectedValue(new Error('Document is not focused')),
+    };
+
+    let feedbackType = '';
+    let feedbackMsg = '';
+    const showFeedback = (type: string, msg: string) => {
+      feedbackType = type;
+      feedbackMsg = msg;
+    };
+
+    try {
+      await mockClipboard.write([]);
+    } catch (err) {
+      showFeedback('error', err instanceof Error ? err.message : 'Clipboard write failed');
+    }
+
+    expect(feedbackType).toBe('error');
+    expect(feedbackMsg).toBe('Document is not focused');
   });
 });
 

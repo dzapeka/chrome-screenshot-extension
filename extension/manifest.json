@@ -25,7 +25,6 @@
   },
   "permissions": [
     "activeTab",
-    "scripting",
     "downloads",
     "clipboardWrite",
     "storage",

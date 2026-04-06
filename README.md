@@ -5,8 +5,8 @@ A Manifest V3 Chrome extension for capturing screenshots of web pages and saving
 ## Features
 
 - **Viewport screenshot** — captures only the visible area of the page
-- **Full-page screenshot** — scrolls and stitches the entire page into one image
-- **Save to clipboard** — copies the PNG directly to the system clipboard
+- **Full-page screenshot** — captures the entire page via `chrome.debugger` (`Page.captureScreenshot` with `captureBeyondViewport: true`)
+- **Save to clipboard** — copies the PNG directly to the system clipboard (write happens in the popup window which has document focus)
 - **Save to folder** — saves a timestamped PNG file (`screenshot-YYYY-MM-DD-HH-mm-ss.png`)
 - **Keyboard shortcut** — `Ctrl+Shift+S` / `Cmd+Shift+S`
 - **Persistent preferences** — last used capture mode and save mode are remembered
@@ -55,6 +55,10 @@ npm run test:e2e
 # Regenerate icons
 node scripts/generate-icons.mjs
 ```
+
+## Notes
+
+- Full-page capture uses `chrome.debugger` which briefly shows a "DevTools is debugging this browser" banner — this is a Chrome security requirement and cannot be suppressed
 
 ## Tech Stack
 

@@ -45,7 +45,9 @@ playwright.config.ts
 - `extension/` files are plain JS — they run directly in Chrome without a build step
 - `src/` is TypeScript — pure logic that can be unit tested in Node via Vitest
 - Inlined helpers in `background.js` and `content.js` (copies of `src/utils.ts` logic) because MV3 service workers and injected content scripts cannot import from `src/` at runtime
-- Offscreen document required for clipboard writes in MV3 (service workers have no Clipboard API access)
+- **Full-page capture uses `chrome.debugger`** — `Page.captureScreenshot` with `captureBeyondViewport: true` is more reliable than scroll-and-stitch; requires `debugger` permission and shows a brief browser banner
+- **Clipboard writes are handled in the popup** — `navigator.clipboard.write` requires a focused document; the popup window is focused while open, so background sends the PNG data URL back to the popup via `runtime.sendMessage({ status: 'WRITE_CLIPBOARD', dataUrl })` and the popup performs the write
+- **Offscreen document is used only for blob URL creation** — `URL.createObjectURL` is unavailable in service workers; the offscreen doc converts data URLs to blob URLs for `chrome.downloads`
 - `chrome.downloads` used for folder saves; `showDirectoryPicker()` used only to record the folder path in settings
 
 ## Running Tests

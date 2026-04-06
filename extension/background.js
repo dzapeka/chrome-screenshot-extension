@@ -55,36 +55,16 @@ function generateFilename(date) {
 }
 
 // ---------------------------------------------------------------------------
-// Clipboard save — runs in the active tab context (has document focus)
+// Clipboard save — delegated back to popup (popup has document focus)
 // ---------------------------------------------------------------------------
 
 /**
- * Writes a PNG data URL to the clipboard by injecting a script into the
- * active tab. The tab's document is focused, so clipboard.write works.
- * @param {number} tabId
+ * Sends the PNG data URL back to the popup so it can write to clipboard.
+ * The popup window is a focused document, so clipboard.write works there.
  * @param {string} dataUrl
  */
-async function writeClipboardInTab(tabId, dataUrl) {
-  const results = await chrome.scripting.executeScript({
-    target: { tabId },
-    world: 'MAIN',
-    func: async (pngDataUrl) => {
-      try {
-        const res = await fetch(pngDataUrl);
-        const blob = await res.blob();
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        return { success: true };
-      } catch (e) {
-        return { success: false, reason: e instanceof Error ? e.message : String(e) };
-      }
-    },
-    args: [dataUrl],
-  });
-
-  const result = results?.[0]?.result;
-  if (!result?.success) {
-    throw new Error(result?.reason ?? 'Clipboard write failed');
-  }
+function sendClipboardToPopup(dataUrl) {
+  chrome.runtime.sendMessage({ status: 'WRITE_CLIPBOARD', dataUrl }).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------
@@ -159,7 +139,8 @@ function handleCaptureViewport(message, _sender, sendResponse) {
       const filename = generateFilename(new Date());
 
       if (message.saveMode === 'clipboard') {
-        await writeClipboardInTab(tab.id, dataUrl);
+        sendClipboardToPopup(dataUrl);
+        return;
       } else {
         await saveToFolder({ dataUrl, filename });
       }
@@ -248,7 +229,8 @@ function handleCaptureFullPage(message, _sender, sendResponse) {
       const filename = generateFilename(new Date());
 
       if (message.saveMode === 'clipboard') {
-        await writeClipboardInTab(tabId, dataUrl);
+        sendClipboardToPopup(dataUrl);
+        return;
       } else {
         await saveToFolder({ dataUrl, filename });
       }

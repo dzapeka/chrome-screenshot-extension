@@ -134,6 +134,20 @@ function handleResponse(response) {
 
 // Listen for async status updates from the background service worker
 chrome.runtime.onMessage.addListener((message) => {
+  if (message.status === 'WRITE_CLIPBOARD') {
+    // Background delegated clipboard write to popup — popup has document focus
+    (async () => {
+      try {
+        const res = await fetch(message.dataUrl);
+        const blob = await res.blob();
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showFeedback('success', 'Copied to clipboard');
+      } catch (err) {
+        showFeedback('error', err instanceof Error ? err.message : 'Clipboard write failed');
+      }
+    })();
+    return;
+  }
   handleResponse(message);
 });
 
