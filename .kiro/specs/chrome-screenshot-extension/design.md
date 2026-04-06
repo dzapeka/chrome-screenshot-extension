@@ -7,8 +7,8 @@ A Manifest V3 Google Chrome extension that lets users capture screenshots of web
 The extension is composed of four main pieces:
 
 - **Background Service Worker** — orchestrates capture and save operations, handles shortcut commands
-- **Popup UI** — mode selection, progress feedback, confirmation/error messages
-- **Content Script** — injected into the active tab to perform full-page scrolling and stitching
+- **Popup UI** — mode selection, progress feedback, confirmation/error messages, clipboard writes
+- **Content Script** — present but unused for capture; full-page capture is handled via `chrome.debugger`
 - **Settings Page** — folder configuration
 
 ---
@@ -20,25 +20,29 @@ flowchart TD
     User -->|Ctrl+Shift+S or icon click| Popup
     User -->|context menu / popup button| SettingsPage
 
-    Popup -->|captureViewport message| BSW[Background Service Worker]
-    Popup -->|captureFullPage message| BSW
-    BSW -->|injectContentScript| ContentScript
-    ContentScript -->|scrollCapture chunks| BSW
+    Popup -->|CAPTURE_VIEWPORT message| BSW[Background Service Worker]
+    Popup -->|CAPTURE_FULLPAGE message| BSW
     BSW -->|chrome.tabs.captureVisibleTab| ChromeAPI
+    BSW -->|chrome.debugger attach + Page.captureScreenshot| ChromeAPI
     BSW -->|chrome.downloads.download| ChromeAPI
-    BSW -->|writeToClipboard| ChromeAPI
+    BSW -->|WRITE_CLIPBOARD + dataUrl| Popup
+    Popup -->|navigator.clipboard.write| ClipboardAPI
     BSW -->|statusUpdate| Popup
 
     SettingsPage -->|read/write folderPath| StorageSync[chrome.storage.sync]
     BSW -->|read preferences| StorageSync
     Popup -->|read/write lastMode| StorageSync
+
+    BSW -->|CREATE_BLOB_URL| OffscreenDoc[Offscreen Document]
+    OffscreenDoc -->|blob URL| BSW
 ```
 
 ### Key Design Decisions
 
 - **Manifest V3** — required for new Chrome extensions; service workers replace background pages.
-- **Content script for full-page capture** — `chrome.tabs.captureVisibleTab` only captures the viewport; a content script must scroll and trigger captures for each section.
-- **Offscreen document for clipboard** — MV3 service workers cannot access the Clipboard API directly; an offscreen document is used to write PNG data to the clipboard.
+- **`chrome.debugger` for full-page capture** — `Page.captureScreenshot` with `captureBeyondViewport: true` captures the entire page in a single call; more reliable than scroll-and-stitch. Requires a 300ms delay after `Emulation.setDeviceMetricsOverride` to allow re-render before capture.
+- **Clipboard writes delegated to popup** — `navigator.clipboard.write` requires a focused document; service workers and offscreen documents are never focused. Background sends `{ status: 'WRITE_CLIPBOARD', dataUrl }` to the popup, which performs the write while it still has focus.
+- **Offscreen document for blob URL creation only** — `URL.createObjectURL` is unavailable in service workers; the offscreen doc converts data URLs to blob URLs for `chrome.downloads`.
 - **`chrome.downloads` for folder save** — the Downloads API provides the `saveAs` dialog and respects a configured download path; direct folder picker (`showDirectoryPicker`) is used on the settings page to record the preferred path, but actual saving goes through `chrome.downloads`.
 
 ---
@@ -65,6 +69,7 @@ type CaptureRequest =
 type CaptureResponse =
   | { status: 'PROGRESS'; percent: number }
   | { status: 'SUCCESS'; filename?: string }
+  | { status: 'WRITE_CLIPBOARD'; dataUrl: string }  // background delegates clipboard write to popup
   | { status: 'ERROR'; reason: string }
   | { status: 'TIMEOUT' }
 ```
@@ -90,33 +95,20 @@ type ChunkMessage = {
 - Reads last-used modes from `chrome.storage.sync` on open
 - Sends `CaptureRequest` to background on "Capture" button click
 - Displays loading spinner while capture is in progress
+- Handles `WRITE_CLIPBOARD` message from background: fetches the data URL, creates a `ClipboardItem`, and calls `navigator.clipboard.write` (popup has document focus)
 - Displays success or error feedback for 2 seconds then resets
 - Contains a "Settings" button that opens `settings.html`
 
 ### Content Script (`content.js`)
 
-Injected on demand (not declared in manifest `content_scripts`; injected via `chrome.scripting.executeScript`).
-
-Responsibilities:
-1. Measure `document.body.scrollHeight` and `window.innerHeight`
-2. Identify fixed-position elements and record their bounding rects
-3. Scroll to each section, send `CHUNK_READY` message to background
-4. Background calls `chrome.tabs.captureVisibleTab` for each scroll position
-5. After all chunks are captured, send `STITCH` message with metadata
-
-### Settings Page (`settings.html` / `settings.js`)
-
-- Displays current `downloadFolder` path from `chrome.storage.sync`
-- "Choose Folder" button triggers `showDirectoryPicker()` (File System Access API)
-- Saves the folder name/path string to `chrome.storage.sync`
-- Falls back to browser default downloads folder if no path is configured
+Present in the extension but not used for capture. Full-page capture is handled entirely via `chrome.debugger` in the background service worker.
 
 ### Offscreen Document (`offscreen.html` / `offscreen.js`)
 
-Used exclusively for clipboard writes in MV3:
-- Receives a PNG data URL via `chrome.runtime.onMessage`
-- Converts to `Blob`, writes via `navigator.clipboard.write`
-- Responds with success/error
+Used exclusively for blob URL creation (required for `chrome.downloads`):
+- Receives a `CREATE_BLOB_URL` message with a PNG data URL
+- Converts to `Blob` via `fetch`, returns a blob URL via `URL.createObjectURL`
+- Responds with `{ success: true, blobUrl }` or `{ success: false, reason }`
 
 ---
 
@@ -135,21 +127,8 @@ interface SyncStorage {
 ### Internal Capture State (in-memory, Background Service Worker)
 
 ```ts
-interface CaptureSession {
-  tabId: number;
-  captureMode: 'viewport' | 'fullpage';
-  saveMode: 'clipboard' | 'folder';
-  chunks: ChunkData[];
-  totalChunks: number;
-  startedAt: number;       // Date.now() for timeout tracking
-  timeoutHandle: ReturnType<typeof setTimeout>;
-}
-
-interface ChunkData {
-  index: number;
-  dataUrl: string;
-  scrollY: number;
-}
+// Full-page capture uses chrome.debugger — no chunked session state needed.
+// Viewport capture is a single chrome.tabs.captureVisibleTab call.
 ```
 
 ### Screenshot Metadata
@@ -208,9 +187,8 @@ interface ScreenshotResult {
 | Active tab is `chrome://` or `chrome-extension://` | Check `tab.url` before capture | Show "Screenshots are not available on this page" in popup |
 | Tab permission denied | `chrome.tabs.captureVisibleTab` throws | Show "Permission required" message with link to grant |
 | Capture timeout (> 30 s) | `setTimeout` in background | Cancel session, send `TIMEOUT` status to popup |
-| Clipboard write failure | Offscreen document error response | Show error message with reason |
+| Clipboard write failure | Popup catches `navigator.clipboard.write` rejection | Show error message with reason |
 | Download failure | `chrome.downloads.download` callback `error` field | Show error message with reason |
-| Content script injection failure | `chrome.scripting.executeScript` rejection | Show "Could not access page content" error |
 | No folder configured | Check `downloadFolder` in storage | Fall back to browser default downloads folder silently |
 
 ---
